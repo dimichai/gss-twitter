@@ -1,0 +1,19 @@
+[project]
+name = "gss-twitter"
+version = "0.1.0"
+description = "Persona ablation and label obfuscation experiments in a generative social media simulation"
+requires-python = ">=3.11"
+dependencies = [
+    "matplotlib",
+    "networkx",
+    "numpy",
+    "openai",
+    "pandas",
+    "pydantic",
+    "python-dotenv",
+    "scipy",
+    "wandb",
+]
+
+[tool.uv]
+package = false

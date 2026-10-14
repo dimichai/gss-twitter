@@ -218,3 +218,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project
+data/anes_timeseries_2020_csv_20220210.csv
+data/News_Category_Dataset_v3.json
+analysis/cache/
+analysis/figs/
+wandb/
