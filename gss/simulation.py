@@ -31,11 +31,12 @@ class FollowDecision(BaseModel):
 
 
 class Post:
-    def __init__(self, post_id: int, author: "Agent", content: str, news_category: str | None = None):
+    def __init__(self, post_id: int, author: "Agent", content: str, news_category: str | None = None, step: int = 0):
         self.post_id = post_id
         self.author = author
         self.content = content
         self.news_category = news_category
+        self.step = step
         self.reposters = []
 
     @property
@@ -43,20 +44,29 @@ class Post:
         return len(self.reposters)
 
     def __str__(self):
-        return (f"Post ID: {self.post_id}\nPosted by: user with {self.author.followers} followers\n"
+        return self.render()
+
+    def render(self, bio: bool = False) -> str:
+        """The post as agents see it; `bio` adds the author's bio (--bio_in_timeline)."""
+        bio_line = f"Bio: {self.author.persona['biography']}\n" if bio else ""
+        return (f"Post ID: {self.post_id}\nPosted by: user with {self.author.followers} followers\n{bio_line}"
                 f"Reposts: {self.reposts}\nContent: {self.content}")
 
 
 class Agent:
     def __init__(self, identifier: int, persona: dict, model: str, group_context: str = "",
-                 hide_own_persona: bool = False, hide_target_bio: bool = False, hide_news_category: bool = False):
+                 hide_own_persona: bool = False, hide_target_bio: bool = False, hide_news_category: bool = False,
+                 bio_in_timeline: bool = False, persona_from_bio: bool = False):
         self.identifier = identifier
         self.persona = persona
         self.model = model
         self.followers = 0
         self.hide_target_bio = hide_target_bio
         self.hide_news_category = hide_news_category
-        persona_section = "" if hide_own_persona else prompts.AGENT_PERSONA_SECTION.format(persona=persona["persona"])
+        self.bio_in_timeline = bio_in_timeline
+        # persona_from_bio: the agent's own public bio replaces its persona in the system message
+        own = persona["biography"] if persona_from_bio else persona["persona"]
+        persona_section = "" if hide_own_persona else prompts.AGENT_PERSONA_SECTION.format(persona=own)
         self.system = prompts.AGENT_SYSTEM.format(persona_section=persona_section)
         if group_context:
             self.system += f"\n\n{group_context}"
@@ -64,7 +74,7 @@ class Agent:
     def choose_action(self, timeline: list[dict], news: list[dict]) -> Action:
         msg = prompts.ACTION_INSTRUCTIONS + prompts.TIMELINE_HEADER
         for entry in timeline:
-            msg += f"{entry['post']}\n\n"
+            msg += f"{entry['post'].render(self.bio_in_timeline)}\n\n"
         msg += prompts.NEWS_HEADER
         for i, item in enumerate(news, start=1):
             category = "" if self.hide_news_category else f"Category: {item['category']}\n"
@@ -98,6 +108,11 @@ class Platform:
         self.feed: list[dict] = []
         self.posts: list[Post] = []  # original posts only
         self.links: list[tuple[int, int]] = []  # (follower, followed)
+        # What happened when, for the analysis of the dynamics (logged in network.json).
+        self.step = 0
+        self.link_steps: list[int] = []  # step at which links[i] was made
+        self.actions: list[dict] = []  # one per step: {"step", "agent", "option"}, option -1 = invalid
+        self.follow_decisions: list[dict] = []  # one per repost: {"step", "follower", "author", "yes", "already"}
 
     def agent(self, identifier: int) -> Agent:
         return self.agents[identifier - 1]
@@ -147,7 +162,7 @@ class Platform:
         return sorted(timeline, key=lambda e: e["time"], reverse=True)
 
     def post(self, agent: Agent, content: str, news_category: str | None):
-        post = Post(len(self.feed) + 1, agent, content, news_category)
+        post = Post(len(self.feed) + 1, agent, content, news_category, self.step)
         self.posts.append(post)
         self.feed.append({"user_id": agent.identifier, "post": post, "time": datetime.now()})
 
@@ -163,12 +178,23 @@ class Platform:
 
         author = post.author
         author_posts = [e for e in self.feed if e["user_id"] == author.identifier]
-        if agent.wants_to_follow(author, post, author_posts) and (agent.identifier, author.identifier) not in self.links:
+        yes = agent.wants_to_follow(author, post, author_posts)
+        already = (agent.identifier, author.identifier) in self.links
+        self.follow_decisions.append({"step": self.step, "follower": agent.identifier, "author": author.identifier,
+                                      "yes": yes, "already": already})
+        if yes and not already:
             self.links.append((agent.identifier, author.identifier))
+            self.link_steps.append(self.step)
             author.followers += 1
         self.feed.append({"user_id": agent.identifier, "post": post, "time": datetime.now()})
 
     def act(self, agent: Agent, action: Action, news: list[dict]) -> str:
+        outcome = self._act(agent, action, news)
+        valid = action.option in (1, 2, 3) and not outcome.startswith("invalid")
+        self.actions.append({"step": self.step, "agent": agent.identifier, "option": action.option if valid else -1})
+        return outcome
+
+    def _act(self, agent: Agent, action: Action, news: list[dict]) -> str:
         if action.option == 1:
             try:
                 self.repost(agent, int(action.content))
@@ -184,13 +210,19 @@ class Platform:
         return f"invalid option {action.option}"
 
     def network(self) -> dict:
-        """What the analysis needs from a finished run: agents and follow links."""
+        """What the analysis needs from a finished run: agents, follow links, and what
+        happened at each step (analysis/common.activity reads the last four keys)."""
         return {
             "users": [{"id": a.identifier, "persona_index": a.persona["persona_index"],
                        "party": a.persona["party"], "partisan": a.persona["partisan"],
                        "inject_soccer_statement": a.persona.get("inject_soccer_statement"),
                        "followers": a.followers} for a in self.agents],
             "links": self.links,
+            "link_steps": self.link_steps,
+            "actions": self.actions,
+            "follow_decisions": self.follow_decisions,
+            "posts": [{"author": p.author.identifier, "step": p.step, "content": p.content,
+                       "category": p.news_category, "reposts": p.reposts} for p in self.posts],
         }
 
 
@@ -212,6 +244,7 @@ def simulate(personas: list[dict], model: str, steps: int, timeline: str, news: 
     platform = Platform(agents, timeline)
 
     for step in range(1, steps + 1):
+        platform.step = step
         agent = random.choice(agents)
         news_items = random.sample(news, 10)
         action = agent.choose_action(platform.timeline(agent.identifier), news_items)

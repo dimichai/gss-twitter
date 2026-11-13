@@ -39,12 +39,11 @@ def star(ax, x, mean, se):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--batch_ids", nargs="+", required=True,
-                        help="batches holding both the runs without and with --inject_soccer_statement")
-    parser.add_argument("--wandb_project", default="persona-simulation")
+    c.add_run_args(parser)
     args = parser.parse_args()
 
-    runs = c.fetch_runs(args.wandb_project, args.batch_ids)
+    runs = [r for r in c.load_runs(args)
+            if c.flags(r) in ((), ("inject_soccer_statement",))]
     by = c.group_by(runs, lambda r: (bool(r.config.get("inject_soccer_statement")), c.model(r),
                                      r.config["timeline_select_strategy"], condition(r)))
     for model, timeline in {(m, t) for s, m, t, _ in by if s}:

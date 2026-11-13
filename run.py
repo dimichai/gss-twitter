@@ -47,6 +47,10 @@ def main():
     parser.add_argument("--hide_own_persona", action="store_true", help="omit the persona from the agent's system message")
     parser.add_argument("--hide_target_bio", action="store_true", help="omit the author's bio in follow decisions")
     parser.add_argument("--hide_news_category", action="store_true", help="omit news categories")
+    parser.add_argument("--bio_in_timeline", action="store_true",
+                        help="show the author's bio on every timeline post, not only in follow decisions")
+    parser.add_argument("--persona_from_bio", action="store_true",
+                        help="the agent's own bio replaces its persona in the system message")
     parser.add_argument("--skip_interview", action="store_true")
     parser.add_argument("--skip_simulate", action="store_true")
     parser.add_argument("--wandb_project", default="persona-simulation")
@@ -58,7 +62,8 @@ def main():
     context = personas.group_context(args.obfuscation) if args.include_group_context else ""
     news = simulation.load_news(args.news_feed) if not args.skip_simulate else []
     agent_flags = dict(hide_own_persona=args.hide_own_persona, hide_target_bio=args.hide_target_bio,
-                       hide_news_category=args.hide_news_category)
+                       hide_news_category=args.hide_news_category, bio_in_timeline=args.bio_in_timeline,
+                       persona_from_bio=args.persona_from_bio)
 
     for seed in args.seeds:
         print(f"=== {args.obfuscation} {sorted(ablations)} seed {seed} ===")

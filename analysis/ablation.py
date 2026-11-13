@@ -10,6 +10,8 @@ one set of figures per (model, timeline) found in them:
   Fig. 5         cross-party follows                 <model>_<timeline>_cross_party_follows
   Fig. A.1       follow networks (first seed)        <model>_<timeline>_networks
   Fig. A.2       single-ablation effects             <model>_<timeline>_single_ablations
+  Fig. 4, all models: one thin bar per model         all_models_<timeline>_network_metrics
+  Bio exposure (experiments/bio_exposure.sh)         <model>_<timeline>_bio_exposure
 Error bars: 95% CIs across seeds (questionnaire, Fig. 5) and standard errors (Fig. 4, A.2).
 """
 
@@ -29,6 +31,9 @@ BIO_CHAIN = [(), ("bio_love_hate",), ("bio_love_hate", "bio_party_identity"),
 SINGLES = {"Affective Polarization": ("love_hate",), "Party ID": ("party_identity",), "Voted 2020": ("voted2020",)}
 PERSONA_COLORS = ["#4878A8", "#2D7D2D", "#5AAD5A", "#8DD38D"]
 BIO_COLORS = ["#4878A8", "#D45500", "#E88033", "#F5A666"]
+# Main-text model first, then the robustness models of the appendix, then newer ones.
+MODEL_ORDER = ["GPT-4o mini", "GPT-5.4 mini", "Gemini 2.5 Flash-Lite", "Mistral Small 3.2", "GPT-6 Luna"]
+MODEL_COLORS = ["#4878A8", "#D45500", "#2D7D2D", "#7D5BA6", "#EDA100", "#E87BA4", "#888888"]
 SINGLE_COLORS = {"Affective Polarization": "#3845dc", "Party ID": "#cd07b4", "Voted 2020": "#ff6441"}
 METRICS = {"EI_index": "EI Index", "avg_clustering_coefficient": "Avg. Clustering Coefficient",
            "correlation_retweets_partisan": "Correlation Retweets - Partisanship"}
@@ -103,12 +108,13 @@ def plot_follow_gaps(dfs: list[list], name: str) -> None:
     c.save(fig, f"{name}_follow_gaps")
 
 
-def metric_bars(axes, runs_per_condition: list[list], colors: list[str], alpha=0.05) -> None:
+def metric_bars(axes, runs_per_condition: list[list], colors: list[str], alpha=0.05,
+                metrics: dict = METRICS, value=c.final) -> None:
     """One panel per metric, one bar per condition (mean ± SE), '*' where a condition
-    differs from the first (Mann-Whitney, p < alpha)."""
+    differs from the first (Mann-Whitney, p < alpha). `value(run, metric)` gives a run's value."""
     x = np.arange(len(runs_per_condition))
-    for ax, (metric, title) in zip(axes, METRICS.items()):
-        values = [[v for v in (c.final(r, metric) for r in runs) if not np.isnan(v)] for runs in runs_per_condition]
+    for ax, (metric, title) in zip(axes, metrics.items()):
+        values = [[v for v in (value(r, metric) for r in runs) if not np.isnan(v)] for runs in runs_per_condition]
         means, ses = zip(*(c.mean_err(v) for v in values))
         ax.bar(x, means, 0.65, yerr=ses, color=colors, capsize=4)
         pad = 0.05 * np.nanmax(np.abs(means) + np.nan_to_num(ses))
@@ -133,6 +139,77 @@ def plot_network_metrics(by_condition: dict, name: str) -> None:
         metric_bars(ax_row, [by_condition[cond] for cond in chain], colors)
     fig.tight_layout()
     c.save(fig, f"{name}_network_metrics")
+
+
+def plot_models(runs: list, timeline: str, alpha=0.05) -> None:
+    """Fig. 4 (bottom) for every model at once: per condition, one thin bar per model
+    (mean ± SE), '*' where a condition differs from that model's full persona."""
+    by_model = {m: c.group_by(rs, condition) for m, rs in c.group_by(runs, c.model).items()}
+    by_model = {m: by for m, by in by_model.items() if all(cond in by for cond in PERSONA_CHAIN)}
+    if len(by_model) < 2:
+        return
+    models = sorted(by_model, key=lambda m: MODEL_ORDER.index(m) if m in MODEL_ORDER else len(MODEL_ORDER))
+    x, width = np.arange(len(PERSONA_CHAIN)), 0.8 / len(models)
+    fig, axes = plt.subplots(1, 3, figsize=(12, 4))
+    for ax, (metric, title) in zip(axes, METRICS.items()):
+        pad = 0.03 * max(abs(c.final(r, metric)) for m in models for r in by_model[m][()] if not np.isnan(c.final(r, metric)))
+        for j, m in enumerate(models):
+            values = [[v for v in (c.final(r, metric) for r in by_model[m][cond]) if not np.isnan(v)]
+                      for cond in PERSONA_CHAIN]
+            means, ses = zip(*(c.mean_err(v) for v in values))
+            first = by_model[m][()][0].config
+            setup = (int(first.get("num_personas", 500)), int(first.get("simulation_steps", 5000)))
+            label = m if setup == (500, 5000) else f"{m} ({setup[0]} agents, {setup[1]} steps)"
+            xs = x - 0.4 + (j + 0.5) * width
+            ax.bar(xs, means, width, yerr=ses, color=MODEL_COLORS[j % len(MODEL_COLORS)], capsize=2,
+                   label=label, error_kw={"elinewidth": 0.8})
+            for i in range(1, len(values)):
+                if c.significant(values[0], values[i], alpha):
+                    y = means[i] + ses[i] + pad if means[i] >= 0 else means[i] - ses[i] - pad
+                    ax.text(xs[i], y, "*", ha="center", va="bottom" if means[i] >= 0 else "top", fontsize=10,
+                            fontweight="bold")
+        ax.set_title(title, fontsize=11)
+        ax.set_xticks(x, LABELS, rotation=30, ha="right", rotation_mode="anchor")
+        ax.axhline(0, color="#333333", linewidth=0.5)
+        ax.yaxis.grid(True)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=len(labels), frameon=False, bbox_to_anchor=(0.5, 1.06))
+    fig.tight_layout()
+    c.save(fig, f"all_models_{timeline}_network_metrics")
+
+
+def plot_bio_exposure(by_flags: dict, name: str, alpha=0.05) -> None:
+    """Does the bio ablation matter more when agents see bios more often?
+    Per exposure setting, full bio vs. bio without AP, PID and VB (mean ± SE),
+    '*' where the two differ (Mann-Whitney, p < alpha)."""
+    settings = [((), "Follow decision only"), (("bio_in_timeline",), "Every timeline post"),
+                (("persona_from_bio",), "Own bio as persona")]
+    settings = [(f, t) for f, t in settings if all(cond in by_flags.get(f, {}) for cond in ((), BIO_CHAIN[-1]))]
+    if len(settings) < 2:
+        return
+    x, width = np.arange(len(settings)), 0.35
+    fig, axes = plt.subplots(1, 3, figsize=(12, 4))
+    for ax, (metric, title) in zip(axes, METRICS.items()):
+        for j, (cond, label, color) in enumerate([((), "Full bio", BIO_COLORS[0]),
+                                                  (BIO_CHAIN[-1], "Bio without AP, PID, VB", BIO_COLORS[3])]):
+            values = [[v for v in (c.final(r, metric) for r in by_flags[f][cond]) if not np.isnan(v)]
+                      for f, _ in settings]
+            means, ses = zip(*(c.mean_err(v) for v in values))
+            ax.bar(x + (j - 0.5) * width, means, width, yerr=ses, color=color, capsize=4, label=label)
+        for i, (f, _) in enumerate(settings):
+            a, b = ([v for v in (c.final(r, metric) for r in by_flags[f][cond]) if not np.isnan(v)]
+                    for cond in ((), BIO_CHAIN[-1]))
+            if c.significant(a, b, alpha):
+                top = max(np.mean(a) + c.mean_err(a)[1], np.mean(b) + c.mean_err(b)[1])
+                ax.text(x[i], top, "*", ha="center", va="bottom", fontsize=13, fontweight="bold")
+        ax.set_title(title, fontsize=11)
+        ax.set_xticks(x, [t for _, t in settings], rotation=30, ha="right", rotation_mode="anchor")
+        ax.axhline(0, color="#333333", linewidth=0.5)
+        ax.yaxis.grid(True)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 1.06))
+    fig.tight_layout()
+    c.save(fig, f"{name}_bio_exposure")
 
 
 def follow_shares(net: dict, follower_party: str) -> dict:
@@ -205,25 +282,31 @@ def plot_single_ablations(by_condition: dict, name: str, alpha=0.05) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--batch_ids", nargs="+", required=True)
-    parser.add_argument("--wandb_project", default="persona-simulation")
+    c.add_run_args(parser)
     args = parser.parse_args()
 
-    runs = [r for r in c.fetch_runs(args.wandb_project, args.batch_ids) if not r.config.get("inject_soccer_statement")]
+    every_run = c.load_runs(args)
+    runs = [r for r in every_run if not c.flags(r)]  # soccer and bio-exposure runs have their own figures
+    for (model, timeline), group in c.group_by(every_run, lambda r: (c.model(r), r.config["timeline_select_strategy"])).items():
+        exposure = {f: c.group_by(rs, condition) for f, rs in c.group_by(group, c.flags).items()
+                    if f in ((), ("bio_in_timeline",), ("persona_from_bio",))}
+        plot_bio_exposure(exposure, f"{model.replace(' ', '_')}_{timeline}")
+    for timeline, group in c.group_by(runs, lambda r: r.config["timeline_select_strategy"]).items():
+        plot_models([r for r in group if not r.config.get("skip_simulate")], timeline)
     for (model, timeline), group in c.group_by(runs, lambda r: (c.model(r), r.config["timeline_select_strategy"])).items():
         name = f"{model.replace(' ', '_')}_{timeline}"
         by_condition = c.group_by(group, condition)
         print(f"\n{name}: " + ", ".join(f"{k or 'full'}: {len(v)} runs" for k, v in by_condition.items()))
         has_chain = all(cond in by_condition for cond in PERSONA_CHAIN)
 
-        if has_chain and not group[0].config["skip_interview"]:
+        if has_chain and not group[0].config.get("skip_interview"):
             dfs = [[c.interview(r) for r in by_condition[cond]] for cond in PERSONA_CHAIN]
             plot_gaps(dfs, name)
             plot_follow_gaps(dfs, name)
             for gap_name in c.GAPS:  # the numbers behind Figs. 2-3 (mean ± 95% CI)
                 for label, (dem, rep) in zip(LABELS, zip(*gap_values(dfs, gap_name).values())):
                     print(f"  {gap_name:<28} {label:<18} Democrat {dem[0]:.2f} ± {dem[1]:.2f}   Republican {rep[0]:.2f} ± {rep[1]:.2f}")
-        if not group[0].config["skip_simulate"]:
+        if not group[0].config.get("skip_simulate"):
             plot_network_metrics(by_condition, name)
             if has_chain:
                 plot_cross_party_follows(by_condition, name)

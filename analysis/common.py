@@ -43,6 +43,20 @@ def fetch_runs(project: str, batch_ids: list[str]) -> list:
     return runs
 
 
+def add_run_args(parser) -> None:
+    parser.add_argument("--batch_ids", nargs="+", required=True, help="batches (wandb groups) to analyse")
+    parser.add_argument("--wandb_project", default="persona-simulation")
+    parser.add_argument("--figs_dir", default=None, help=f"where figures go (default {FIGS})")
+
+
+def load_runs(args) -> list:
+    """Runs selected by add_run_args' arguments; also sets the figure directory."""
+    global FIGS
+    if args.figs_dir:
+        FIGS = Path(args.figs_dir)
+    return fetch_runs(args.wandb_project, args.batch_ids)
+
+
 def group_by(runs, key) -> dict:
     groups = defaultdict(list)
     for run in runs:
@@ -80,17 +94,29 @@ class _OldPlatformUnpickler(pickle.Unpickler):
         return super().find_class(module, name)
 
 
+def _old_platform(run):
+    """The pickled Platform of an old-pipeline run, or None."""
+    path = _artifact_file(run, "platform", "*.pkl")
+    if path is None:
+        return None
+    with open(path, "rb") as f:
+        return _OldPlatformUnpickler(f).load()
+
+
+def _new_network(run) -> dict | None:
+    path = _artifact_file(run, "network", "*.json")
+    return json.loads(path.read_text()) if path is not None else None
+
+
 def network(run) -> dict:
     """Agents and follow links of a finished run. Runs of this repository log network.json;
     runs of the old pipeline (prosocialinterventions) logged the pickled Platform object."""
-    path = _artifact_file(run, "network", "*.json")
-    if path is not None:
-        return json.loads(path.read_text())
-    path = _artifact_file(run, "platform", "*.pkl")
-    if path is None:
+    net = _new_network(run)
+    if net is not None:
+        return net
+    platform = _old_platform(run)
+    if platform is None:
         raise RuntimeError(f"run {run.id} has no network")
-    with open(path, "rb") as f:
-        platform = _OldPlatformUnpickler(f).load()
     return {
         "users": [{"id": u.identifier, "persona_index": u.persona.get("persona_index"),
                    "party": u.persona["party"], "partisan": u.persona["partisan"],
@@ -98,6 +124,79 @@ def network(run) -> dict:
                    "followers": u.followers} for u in platform.users],
         "links": [list(link) for link in platform.user_links],
     }
+
+
+def activity(run) -> dict:
+    """What happened at each step of a run, in the same form for old and new runs:
+      party           agent id (as a string: JSON keys) -> party
+      actions         [{"step", "agent", "option"}], one per step, option -1 = invalid
+      link_steps      step at which each follow link was made, in link order
+      links           [(follower, followed)]
+      follow_decisions [{"step", "follower", "author", "yes"}], one per repost of an author
+                      the agent did not follow yet. Old runs did not log the answer, so
+                      there "yes" means a link was made at that step.
+      posts           [{"author", "step", "content", "category", "reposts"}], original posts only
+    Results are cached as JSON next to the downloaded artifact."""
+    cached = CACHE / run.id / "activity.json"
+    if cached.exists():
+        return json.loads(cached.read_text())
+    net = _new_network(run)
+    if net is not None and "actions" in net:
+        out = {"party": {u["id"]: u["party"] for u in net["users"]}, "actions": net["actions"],
+               "link_steps": net["link_steps"], "links": net["links"], "posts": net["posts"],
+               "follow_decisions": [{k: d[k] for k in ("step", "follower", "author", "yes")}
+                                    for d in net["follow_decisions"] if not d["already"]]}
+    else:
+        platform = _old_platform(run)
+        if platform is None:
+            raise RuntimeError(f"run {run.id} has no step-level data (a new run from before activity logging?)")
+        out = _old_activity(platform)
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    cached.write_text(json.dumps(out))
+    return json.loads(cached.read_text())  # same int->str key conversion as the cached path
+
+
+def _old_activity(platform) -> dict:
+    """activity() for an old-pipeline Platform. Its action log has one entry per step,
+    except that an invalid option was logged twice (failed, then "successful"); its
+    network snapshots (one per step) date each link."""
+    actions = [a for a in platform.actions if not (a["success"] and a["action"] not in (1, 2, 3))]
+    steps = len(platform.network_snapshots)
+    if len(actions) != steps:
+        print(f"warning: {len(actions)} actions for {steps} steps; steps of actions may be off")
+    # user_links only grows, so link k was made at the first step with more than k links.
+    counts = np.array([len(s["connections"]) for s in platform.network_snapshots])
+    link_steps = (np.searchsorted(counts, np.arange(len(platform.user_links)), side="right") + 1).tolist()
+    new_link_at = {(int(a), int(b)): step for (a, b), step in zip(platform.user_links, link_steps)}
+
+    out_actions, decisions, post_steps = [], [], []
+    for step, a in enumerate(actions, start=1):
+        valid = a["success"] and a["action"] in (1, 2, 3)
+        out_actions.append({"step": step, "agent": a["user_id"], "option": a["action"] if valid else -1})
+        if valid and a["action"] == 2:
+            post_steps.append(step)
+        if valid and a["action"] == 1:
+            author = platform.posts[int(a["content"]) - 1]["post_content"].author.identifier
+            made = new_link_at.get((a["user_id"], author))
+            if made is None or made >= step:  # not followed before this step
+                decisions.append({"step": step, "follower": a["user_id"], "author": author, "yes": made == step})
+    return {
+        "party": {u.identifier: u.persona["party"] for u in platform.users},
+        "actions": out_actions,
+        "link_steps": link_steps,
+        "links": [list(link) for link in platform.user_links],
+        "follow_decisions": decisions,
+        "posts": [{"author": p.author.identifier, "step": s, "content": p.content,
+                   "category": getattr(p, "news_category", None), "reposts": p.reposts}  # older runs: no category
+                  for p, s in zip(platform.raw_posts, post_steps)],
+    }
+
+
+def flags(run) -> tuple:
+    """Simulation flags beyond the persona ablations; old runs have none of the newer keys."""
+    return tuple(k for k in ("bio_in_timeline", "persona_from_bio", "hide_own_persona", "hide_target_bio",
+                             "hide_news_category", "include_group_context", "inject_soccer_statement")
+                 if run.config.get(k))
 
 
 # Model id -> display name. Older runs called OpenAI directly ("gpt-4o-mini"), newer ones
