@@ -12,7 +12,7 @@ BATCH=${BATCH:-bio_exposure_${MODEL//\//_}}
 ABLATION_BATCH=${ABLATION_BATCH:-ablation_${MODEL//\//_}}
 
 run() {
-  uv run python run.py --batch_id "$BATCH" --llm_model "$MODEL" --num_personas "$AGENTS" \
+  uv run run.py --batch_id "$BATCH" --llm_model "$MODEL" --num_personas "$AGENTS" \
     --simulation_steps "$STEPS" --seeds $SEEDS --timeline_select_strategy other_partisan --skip_interview "$@"
 }
 
@@ -26,4 +26,4 @@ if [[ "${OWN_BIO:-0}" == 1 ]]; then
   run --persona_from_bio --ablations extend_with_ai bio_love_hate bio_party_identity bio_voted2020
 fi
 
-uv run python -m analysis.ablation --batch_ids "$ABLATION_BATCH" "$BATCH"
+uv run analysis/ablation.py --batch_ids "$ABLATION_BATCH" "$BATCH"

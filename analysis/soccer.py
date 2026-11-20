@@ -1,7 +1,7 @@
 """Fig. 6 of the persona-ablation paper: does a non-political statement ("You love/hate
 soccer.") change political polarization, and do agents also sort by it?
 
-    uv run python -m analysis.soccer --batch_ids <ablation batch> <soccer batch>
+    uv run analysis/soccer.py --batch_ids <ablation batch> <soccer batch>
 
 Left: party E-I index without vs. with the soccer statement. Right: in the soccer runs,
 E-I index by party vs. by soccer stance, recomputed from the same follow networks.
@@ -14,8 +14,8 @@ import argparse
 import matplotlib.pyplot as plt
 import numpy as np
 
-from analysis import common as c
-from analysis.ablation import LABELS, PERSONA_CHAIN, condition
+import common as c
+from ablation import LABELS, PERSONA_CHAIN, condition
 from gss.metrics import ei_index
 
 

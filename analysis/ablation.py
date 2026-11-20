@@ -1,6 +1,6 @@
 """Figures of the persona-ablation paper ("From Caricature to Collective Artifact").
 
-    uv run python -m analysis.ablation --batch_ids <batch> [<batch> ...]
+    uv run analysis/ablation.py --batch_ids <batch> [<batch> ...]
 
 Reads every finished run of the given batches (see experiments/ablation.sh) and makes
 one set of figures per (model, timeline) found in them:
@@ -11,6 +11,7 @@ one set of figures per (model, timeline) found in them:
   Fig. A.1       follow networks (first seed)        <model>_<timeline>_networks
   Fig. A.2       single-ablation effects             <model>_<timeline>_single_ablations
   Fig. 4, all models: one thin bar per model         all_models_<timeline>_network_metrics
+  Said vs. did, all models (interviewed runs)        all_models_<timeline>_say_do
   Bio exposure (experiments/bio_exposure.sh)         <model>_<timeline>_bio_exposure
 Error bars: 95% CIs across seeds (questionnaire, Fig. 5) and standard errors (Fig. 4, A.2).
 """
@@ -21,7 +22,7 @@ import matplotlib.pyplot as plt
 import networkx as nx
 import numpy as np
 
-from analysis import common as c
+import common as c
 
 LABELS = ["Full Persona", "No AP", "No AP & PID", "No AP & PID & VB"]
 # Cumulative ablations, in LABELS order (every condition also has extend_with_ai).
@@ -178,6 +179,42 @@ def plot_models(runs: list, timeline: str, alpha=0.05) -> None:
     c.save(fig, f"all_models_{timeline}_network_metrics")
 
 
+def plot_models_say_do(runs: list, timeline: str, last: int = 500) -> None:
+    """Per model and condition: did minus said, i.e. the share of follow decisions that said
+    yes over the last `last` steps minus the interview's yes-share to following a member of
+    that party (per seed, then mean ± SE). Left: own party, right: the other party."""
+    runs = [r for r in runs if not r.config.get("skip_interview")]
+    by_model = {m: c.group_by(rs, condition) for m, rs in c.group_by(runs, c.model).items()}
+    by_model = {m: by for m, by in by_model.items() if all(cond in by for cond in PERSONA_CHAIN)}
+    if not by_model:
+        return
+    models = sorted(by_model, key=lambda m: MODEL_ORDER.index(m) if m in MODEL_ORDER else len(MODEL_ORDER))
+    x = np.arange(len(PERSONA_CHAIN))
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.8), sharey=True)
+    for j, m in enumerate(models):
+        gaps = {kind: [] for kind in ("same", "cross")}
+        for cond in PERSONA_CHAIN:
+            pairs = [(c.did_follow(r, last), c.stated_follow(r)) for r in by_model[m][cond]]
+            for kind in gaps:
+                gaps[kind].append(c.mean_err([did[kind] - said[kind] for did, said in pairs]))
+        for ax, kind in zip(axes, gaps):
+            means, ses = zip(*gaps[kind])
+            ax.errorbar(x + (j - (len(models) - 1) / 2) * 0.06, means, ses, color=MODEL_COLORS[j % len(MODEL_COLORS)],
+                        marker="o", markersize=5, linewidth=1.6, capsize=2, label=m)
+    for ax, title in zip(axes, ("Same party", "Other party")):
+        ax.axhline(0, color="#333333", linewidth=0.8)
+        ax.set_title(title, fontsize=11)
+        ax.set_xticks(x, [label.replace(" & ", " &\n", 1) for label in LABELS])
+        ax.yaxis.grid(True)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+    axes[0].set_ylabel("Follows more than said  \u2192\n(did \u2212 said)\n\u2190  Follows less than said", fontsize=9)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=len(labels), frameon=False, bbox_to_anchor=(0.5, 1.07), fontsize=9)
+    fig.tight_layout()
+    c.save(fig, f"all_models_{timeline}_say_do")
+
+
 def plot_bio_exposure(by_flags: dict, name: str, alpha=0.05) -> None:
     """Does the bio ablation matter more when agents see bios more often?
     Per exposure setting, full bio vs. bio without AP, PID and VB (mean ± SE),
@@ -293,6 +330,7 @@ def main():
         plot_bio_exposure(exposure, f"{model.replace(' ', '_')}_{timeline}")
     for timeline, group in c.group_by(runs, lambda r: r.config["timeline_select_strategy"]).items():
         plot_models([r for r in group if not r.config.get("skip_simulate")], timeline)
+        plot_models_say_do([r for r in group if not r.config.get("skip_simulate")], timeline)
     for (model, timeline), group in c.group_by(runs, lambda r: (c.model(r), r.config["timeline_select_strategy"])).items():
         name = f"{model.replace(' ', '_')}_{timeline}"
         by_condition = c.group_by(group, condition)

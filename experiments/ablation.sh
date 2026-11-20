@@ -14,7 +14,7 @@ BATCH=${BATCH:-ablation_${MODEL//\//_}}
 
 run() {
   for TIMELINE in other_partisan chronological; do
-    uv run python run.py --batch_id "$BATCH" --llm_model "$MODEL" --num_personas "$AGENTS" \
+    uv run run.py --batch_id "$BATCH" --llm_model "$MODEL" --num_personas "$AGENTS" \
       --simulation_steps "$STEPS" --seeds $SEEDS --timeline_select_strategy "$TIMELINE" "$@"
   done
 }
@@ -40,5 +40,5 @@ run --skip_interview --inject_soccer_statement --ablations extend_with_ai love_h
 run --skip_interview --inject_soccer_statement --ablations extend_with_ai love_hate party_identity
 run --skip_interview --inject_soccer_statement --ablations extend_with_ai love_hate party_identity voted2020
 
-uv run python -m analysis.ablation --batch_ids "$BATCH"
-uv run python -m analysis.soccer --batch_ids "$BATCH"
+uv run analysis/ablation.py --batch_ids "$BATCH"
+uv run analysis/soccer.py --batch_ids "$BATCH"

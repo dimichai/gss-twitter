@@ -42,8 +42,8 @@ Every prompt is in `gss/prompts.py`, verbatim.
 **Persona ablations** ([experiments/ablation.sh](experiments/ablation.sh))
 - `analysis/ablation.py`: Figs. 2–5 and Appendix Figs. 1–3.
 - `analysis/soccer.py`: Fig. 6.
-- `analysis/dynamics.py`: actions, follows, E-I index and follow decisions over time, plus a table of timescales.
-- `analysis/ablation.py` also draws the network metrics of all models in one figure, and the bio-exposure comparison of [experiments/bio_exposure.sh](experiments/bio_exposure.sh).
+- `analysis/dynamics.py`: actions, follows, E-I index and follow decisions over time, with a table of timescales; what agents said in the interview about following each party against what they did in the simulation; and the E-I index over time of all models in one figure.
+- `analysis/ablation.py` also draws the network metrics of all models in one figure, what agents of all models said in the interview about following each party against what they did, and the bio-exposure comparison of [experiments/bio_exposure.sh](experiments/bio_exposure.sh).
 - Settings: 500 agents, 5,000 steps, 10 seeds. gpt-5.4-mini runs with 200 agents and 2,000 steps.
 
 **Label obfuscation** ([experiments/obfuscation.sh](experiments/obfuscation.sh))
@@ -54,7 +54,7 @@ Every prompt is in `gss/prompts.py`, verbatim.
 A single run, without logging, to try things out:
 
 ```bash
-uv run python run.py --batch_id test --num_personas 20 --simulation_steps 50 --no_log
+uv run run.py --batch_id test --num_personas 20 --simulation_steps 50 --no_log
 ```
 
 ## Cost

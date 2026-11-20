@@ -1,12 +1,21 @@
 """How the simulations unfold over time, per persona-ablation condition.
 
-    uv run python -m analysis.dynamics --batch_ids <batch> [<batch> ...]
+    uv run analysis/dynamics.py --batch_ids <batch> [<batch> ...]
 
 Works on old (pickled Platform) and new (network.json) runs alike, through
 common.activity. One figure per (model, timeline):
   <model>_<timeline>_dynamics   top: share of each action per window of steps;
                                 bottom: follow links, E-I index, and the share of follow
                                 decisions that say yes, to the same and the other party.
+If the agents were interviewed, also what they said vs. what they did: the interview's
+yes-share to "Would you follow someone who is a member of <party>?" against the follow
+decisions of the simulation, to the same and the other party.
+  <model>_<timeline>_say_do_time  one panel per condition: decisions over time, interview
+                                  as a dotted line (main text).
+  <model>_<timeline>_say_do       interview -> last window of the simulation, one arrow
+                                  per condition and party (appendix).
+With more than one model: all_models_<timeline>_ei_time, the E-I index over time, one
+panel per model, one line per condition.
 Lines are means across seeds, bands ± SE. Also writes <model>_<timeline>_dynamics.csv
 with the timescales the text reports, and prints how often agents were activated.
 """
@@ -18,8 +27,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from analysis import common as c
-from analysis.ablation import LABELS, PERSONA_CHAIN, PERSONA_COLORS, condition
+import common as c
+from ablation import LABELS, MODEL_ORDER, PERSONA_CHAIN, PERSONA_COLORS, condition
 from gss.metrics import ei_index
 
 ACTIONS = {1: "Repost", 2: "Post", 3: "Do nothing"}
@@ -72,7 +81,7 @@ def first_step(curve: np.ndarray, x: np.ndarray, share: float) -> float:
     return float(x[reached[0]]) if len(reached) else np.nan
 
 
-def timescales(label: str, curves: list[dict], steps: int) -> dict:
+def timescales(label: str, curves: list[dict], steps: int, said: list[dict]) -> dict:
     grid = np.arange(GRID, steps + 1, GRID)
     links = np.array([s["Follow links"] for s in curves], dtype=float)
     ei = np.array([s["E-I index"] for s in curves], dtype=float)
@@ -92,13 +101,17 @@ def timescales(label: str, curves: list[dict], steps: int) -> dict:
         key = f"Follow yes ({kind} party)"
         row[f"follow_yes_{kind}_first_window"] = c.mean_err([s[key][0] for s in curves])[0]
         row[f"follow_yes_{kind}_last_window"] = c.mean_err([s[key][-1] for s in curves])[0]
+        row[f"follow_yes_{kind}_interview"] = c.mean_err([s[kind] for s in said])[0] if said else np.nan
     return row
 
 
-def plot_dynamics(by_condition: dict, name: str) -> None:
+def plot_dynamics(by_condition: dict, name: str) -> tuple[dict, int]:
     steps = min(int(r.config["simulation_steps"]) for cond in PERSONA_CHAIN for r in by_condition[cond])
     curves = {label: [series(c.activity(r), steps) for r in by_condition[cond]]
               for label, cond in zip(LABELS, PERSONA_CHAIN)}
+    interviewed = not any(r.config.get("skip_interview") for cond in PERSONA_CHAIN for r in by_condition[cond])
+    said = {label: [c.stated_follow(r) for r in by_condition[cond]] if interviewed else []
+            for label, cond in zip(LABELS, PERSONA_CHAIN)}
 
     fig, axes = plt.subplots(2, 3, figsize=(10, 6.5))
     action_x = np.arange(0, steps, ACTION_WINDOW) + ACTION_WINDOW / 2
@@ -138,9 +151,94 @@ def plot_dynamics(by_condition: dict, name: str) -> None:
     fig.tight_layout()
     c.save(fig, f"{name}_dynamics")
 
-    table = pd.DataFrame([timescales(label, runs, steps) for label, runs in curves.items()])
+    if interviewed:
+        plot_say_do_time(curves, said, steps, name)
+        plot_say_do(curves, said, name)
+
+    table = pd.DataFrame([timescales(label, runs, steps, said[label]) for label, runs in curves.items()])
     table.to_csv(c.FIGS / f"{name}_dynamics.csv", index=False)
     print(table.T.to_string())
+    return curves, steps
+
+
+def plot_models_ei(by_model: dict, timeline: str) -> None:
+    """E-I index over time, one panel per model, one line per condition (mean ± SE)."""
+    models = sorted(by_model, key=lambda m: MODEL_ORDER.index(m) if m in MODEL_ORDER else len(MODEL_ORDER))
+    fig, axes = plt.subplots(1, len(models), figsize=(3 * len(models), 3.4), sharey=True, squeeze=False)
+    for ax, m in zip(axes[0], models):
+        curves, steps = by_model[m]
+        grid = np.arange(GRID, steps + 1, GRID)
+        for (label, runs), color in zip(curves.items(), PERSONA_COLORS):
+            band(ax, grid, [s["E-I index"] for s in runs], color, label)
+        ax.set_title(m, fontsize=11)
+        ax.set_xlim(0, steps)
+        ax.set_ylim(-1, 1)
+        ax.axhline(0, color="#333333", linewidth=0.5)
+        ax.set_xlabel("Step")
+        ax.yaxis.grid(True)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+    axes[0, 0].set_ylabel("E-I index\n(more cross-party ties \u2192)")
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=len(labels), frameon=False, bbox_to_anchor=(0.5, 1.07), fontsize=9)
+    fig.tight_layout()
+    c.save(fig, f"all_models_{timeline}_ei_time")
+
+
+KINDS = {"same": ("Follow yes (same party)", "-", "Same party"),
+         "cross": ("Follow yes (cross party)", "--", "Other party")}
+
+
+def plot_say_do_time(curves: dict, said: dict, steps: int, name: str) -> None:
+    """Follow decisions over time per condition, against what the interview said."""
+    fig, axes = plt.subplots(1, len(curves), figsize=(12, 3.4), sharey=True)
+    x = np.arange(0, steps, FOLLOW_WINDOW) + FOLLOW_WINDOW / 2
+    for ax, (label, runs), color in zip(axes, curves.items(), PERSONA_COLORS):
+        for kind, (key, style, _) in KINDS.items():
+            band(ax, x, [s[key] for s in runs], color, linestyle=style)
+            stated_rate = c.mean_err([s[kind] for s in said[label]])[0]
+            ax.axhline(stated_rate, color=color, linestyle=":", linewidth=1.5)
+            did = np.nanmean(np.array([s[key] for s in runs], dtype=float), axis=0)
+            ax.fill_between(x, did, stated_rate, color="#999999", alpha=0.12, linewidth=0)
+        ax.set_title(label, fontsize=11)
+        ax.set_xlim(0, steps)
+        ax.set_ylim(0, 1)
+        ax.set_xlabel("Step")
+        ax.yaxis.grid(True)
+    axes[0].set_ylabel("Share saying yes to follow")
+    handles = [plt.Line2D([], [], color="#333333", linestyle=style) for _, style, _ in KINDS.values()]
+    handles.append(plt.Line2D([], [], color="#333333", linestyle=":"))
+    labels = [f"Simulation: {text.lower()}" for _, _, text in KINDS.values()] + ["Interview"]
+    fig.legend(handles, labels, loc="upper center", ncol=3, frameon=False, bbox_to_anchor=(0.5, 1.08))
+    fig.tight_layout()
+    c.save(fig, f"{name}_say_do_time")
+
+
+def plot_say_do(curves: dict, said: dict, name: str) -> None:
+    """Interview yes-share -> yes-share in the last window of the simulation (mean across seeds)."""
+    fig, ax = plt.subplots(figsize=(6.5, 3.6))
+    for i, ((label, runs), color) in enumerate(zip(curves.items(), PERSONA_COLORS)):
+        for (kind, (key, _, _)), offset, face in zip(KINDS.items(), (-0.12, 0.12), (color, "white")):
+            y = i + offset
+            stated_rate = c.mean_err([s[kind] for s in said[label]])[0]
+            did = c.mean_err([s[key][-1] for s in runs])[0]
+            ax.annotate("", xy=(did, y), xytext=(stated_rate, y),
+                        arrowprops=dict(arrowstyle="->", color=color, linewidth=1.8))
+            ax.plot(stated_rate, y, "s", color=color, markerfacecolor=face, markersize=7)
+            ax.plot(did, y, "o", color=color, markerfacecolor=face, markersize=8)
+    ax.set_yticks(range(len(curves)), list(curves))
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1.02)
+    ax.xaxis.grid(True)
+    ax.set_xlabel("Share saying yes to follow")
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    marker = lambda m, face: plt.Line2D([], [], marker=m, color="#333333", markerfacecolor=face, linestyle="")  # noqa: E731
+    ax.legend([marker("s", "#333333"), marker("o", "#333333"), marker("o", "#333333"), marker("o", "white")],
+              ["Interview (said)", f"Simulation, last {FOLLOW_WINDOW} steps (did)", "Same party", "Other party"],
+              loc="upper center", bbox_to_anchor=(0.5, 1.25), ncol=2, frameon=False, fontsize=9)
+    fig.tight_layout()
+    c.save(fig, f"{name}_say_do")
 
 
 def activations(by_condition: dict) -> None:
@@ -164,6 +262,7 @@ def main():
 
     runs = [r for r in c.load_runs(args)
             if not c.flags(r) and not r.config.get("skip_simulate")]
+    by_timeline = {}
     for (model, timeline), group in c.group_by(runs, lambda r: (c.model(r), r.config["timeline_select_strategy"])).items():
         by_condition = c.group_by(group, condition)
         if not all(cond in by_condition for cond in PERSONA_CHAIN):
@@ -171,7 +270,10 @@ def main():
         name = f"{model.replace(' ', '_')}_{timeline}"
         print(f"\n{name}")
         activations(by_condition)
-        plot_dynamics(by_condition, name)
+        by_timeline.setdefault(timeline, {})[model] = plot_dynamics(by_condition, name)
+    for timeline, by_model in by_timeline.items():
+        if len(by_model) > 1:
+            plot_models_ei(by_model, timeline)
 
 
 if __name__ == "__main__":

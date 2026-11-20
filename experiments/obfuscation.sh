@@ -13,11 +13,11 @@ for MODEL in $MODELS; do
   BATCH=obfuscation_${MODEL//\//_}
   BATCHES+=("$BATCH")
   for OBF in none neutral randomreal nonce randomnonce; do
-    uv run python run.py --batch_id "$BATCH" --llm_model "$MODEL" --obfuscation "$OBF" \
+    uv run run.py --batch_id "$BATCH" --llm_model "$MODEL" --obfuscation "$OBF" \
       --news_feed "data/news/$OBF.json" --num_personas 500 --simulation_steps 5000 --seeds $SEEDS \
       --timeline_select_strategy other_partisan --include_group_context \
       --ablations voted2020_year state problems political_behaviour leisure extend_with_ai
   done
 done
 
-uv run python -m analysis.obfuscation --batch_ids "${BATCHES[@]}"
+uv run analysis/obfuscation.py --batch_ids "${BATCHES[@]}"

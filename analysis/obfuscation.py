@@ -1,6 +1,6 @@
 """Figures of the label-obfuscation paper ("Semantic Priors or Social Dynamics?").
 
-    uv run python -m analysis.obfuscation --batch_ids <batch per model, in x-axis order>
+    uv run analysis/obfuscation.py --batch_ids <batch per model, in x-axis order>
 
 Each batch holds one model's runs of every obfuscation condition (experiments/obfuscation.sh);
 the two Nonce string sets (nonce, randomnonce) are pooled into one condition.
@@ -20,7 +20,7 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import PercentFormatter
 from scipy.stats import spearmanr
 
-from analysis import common as c
+import common as c
 from gss.metrics import modularity_dem_rep
 
 CONDITIONS = {"none": "Original", "neutral": "Neutral", "randomreal": "Unrelated", "nonce": "Nonce", "randomnonce": "Nonce"}

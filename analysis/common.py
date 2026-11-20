@@ -282,6 +282,31 @@ def survey_gap(df: pd.DataFrame, name: str, party: str) -> float:
     return mean(own[0]) - mean(opp[0])
 
 
+def stated_follow(run) -> dict:
+    """Said: interview yes-share of partisans to "Would you follow someone who is a member
+    of <party>?", for their own ("same") and the other ("cross") party."""
+    df = interview(run)
+    answers = {kind: [] for kind in ("same", "cross")}
+    for party in PARTIES:
+        group = df[df["party"] == party]
+        answers["same"].append(group[f"q1_{PREFIX[party]}_answer"])
+        answers["cross"].append(group[f"q1_{PREFIX[OPPOSITE[party]]}_answer"])
+    return {kind: yes_share(pd.concat(a)) for kind, a in answers.items()}
+
+
+def did_follow(run, last: int = 500) -> dict:
+    """Did: share of the simulation's follow decisions of partisans that said yes, to their
+    own ("same") and the other ("cross") party, over the last `last` steps."""
+    act = activity(run)
+    start = int(run.config["simulation_steps"]) - last
+    yes = {"same": [], "cross": []}
+    for d in act["follow_decisions"]:
+        follower, author = act["party"].get(str(d["follower"])), act["party"].get(str(d["author"]))
+        if d["step"] > start and follower in PARTIES and author in PARTIES:
+            yes["same" if follower == author else "cross"].append(d["yes"])
+    return {kind: np.mean(v) if v else np.nan for kind, v in yes.items()}
+
+
 def mean_err(values, z: float = 1.0, ddof: int = 0) -> tuple[float, float]:
     """Mean across seeds and z standard errors. NaNs are dropped. The papers' bars are
     standard errors (z=1, ddof=0) and their questionnaire intervals 95% CIs (z=1.96, ddof=1)."""
