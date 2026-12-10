@@ -1,4 +1,4 @@
-"""One OpenRouter client shared by every stage, plus token accounting."""
+"""One OpenRouter client shared by every stage, plus token and cost accounting."""
 
 import os
 
@@ -11,8 +11,8 @@ dotenv.load_dotenv()
 # Retries back off exponentially up to 8s each, so 200 is roughly 25 minutes.
 MAX_RETRIES = 200
 
-# Prompt/completion tokens of every call since the last reset (see run.py).
-usage = {"input": 0, "output": 0}
+# Prompt/completion tokens and cost (OpenRouter credits = USD) of every call since the last reset (see run.py).
+usage = {"input": 0, "output": 0, "cost": 0.0}
 
 _client = None
 
@@ -52,4 +52,5 @@ def chat(model: str, system: str, user: str | None = None, response_format=None,
     if response.usage is not None:
         usage["input"] += response.usage.prompt_tokens
         usage["output"] += response.usage.completion_tokens
+        usage["cost"] += getattr(response.usage, "cost", None) or 0  # OpenRouter extension
     return response.choices[0].message

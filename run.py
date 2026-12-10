@@ -73,7 +73,7 @@ def main():
                    config={**vars(args), "seed": seed, "ablations": sorted(ablations), **labels,
                            "group_context": context})
 
-        llm.usage.update(input=0, output=0)
+        llm.usage.update(input=0, output=0, cost=0.0)
         ps = personas.sample_personas(args.num_personas, seed, ablations, args.obfuscation,
                                       args.inject_soccer_statement)
         personas.enrich_personas(ps, args.llm_model, ablations)
@@ -98,8 +98,9 @@ def main():
             log_file(f"network-seed{seed}", "network", "network.json",
                      lambda path: path.write_text(json.dumps(platform.network())))
 
-        print(f"Tokens: {llm.usage}")
-        wandb.summary.update({"tokens_input": llm.usage["input"], "tokens_output": llm.usage["output"]})
+        print(f"Usage: {llm.usage}")
+        wandb.summary.update({"tokens_input": llm.usage["input"], "tokens_output": llm.usage["output"],
+                              "cost_usd": llm.usage["cost"]})
         wandb.finish()
 
 
