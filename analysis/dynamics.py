@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 import common as c
-from ablation import LABELS, MODEL_ORDER, PERSONA_CHAIN, PERSONA_COLORS, condition
+from ablation import LABELS, MODEL_ORDER, PERSONA_CHAIN, PERSONA_COLORS, condition, panel_letters
 from gss.metrics import ei_index
 
 ACTIONS = {1: "Repost", 2: "Post", 3: "Do nothing"}
@@ -71,7 +71,7 @@ def band(ax, x, curves: list[list[float]], color: str, label: str | None = None,
     """Mean across seeds with a ± SE band."""
     stats = [c.mean_err(v) for v in np.array(curves, dtype=float).T]
     mean, se = np.array(stats).T
-    ax.plot(x, mean, color=color, label=label, linestyle=linestyle, linewidth=1.5)
+    ax.plot(x, mean, color=color, label=label, linestyle=linestyle)
     ax.fill_between(x, mean - se, mean + se, color=color, alpha=0.2, linewidth=0)
 
 
@@ -161,27 +161,24 @@ def plot_dynamics(by_condition: dict, name: str) -> tuple[dict, int]:
     return curves, steps
 
 
+@plt.rc_context(c.NATURE)
 def plot_models_ei(by_model: dict, timeline: str) -> None:
     """E-I index over time, one panel per model, one line per condition (mean ± SE)."""
     models = sorted(by_model, key=lambda m: MODEL_ORDER.index(m) if m in MODEL_ORDER else len(MODEL_ORDER))
-    fig, axes = plt.subplots(1, len(models), figsize=(3 * len(models), 3.4), sharey=True, squeeze=False)
+    fig, axes = plt.subplots(1, len(models), figsize=(c.WIDTH, 1.9), sharey=True, squeeze=False, layout="constrained")
     for ax, m in zip(axes[0], models):
         curves, steps = by_model[m]
         grid = np.arange(GRID, steps + 1, GRID)
         for (label, runs), color in zip(curves.items(), PERSONA_COLORS):
             band(ax, grid, [s["E-I index"] for s in runs], color, label)
-        ax.set_title(m, fontsize=11)
+        ax.set_title(m)
         ax.set_xlim(0, steps)
-        ax.set_ylim(-1, 1)
-        ax.axhline(0, color="#333333", linewidth=0.5)
-        ax.set_xlabel("Step")
-        ax.yaxis.grid(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
+        ax.set_xticks([0, steps / 2, steps], [f"{t:,.0f}" for t in (0, steps / 2, steps)])
+        ax.axhline(0, color="#222222", linewidth=0.5, zorder=0)
     axes[0, 0].set_ylabel("E-I index\n(more cross-party ties \u2192)")
-    handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", ncol=len(labels), frameon=False, bbox_to_anchor=(0.5, 1.07), fontsize=9)
-    fig.tight_layout()
+    fig.supxlabel("Simulation step", fontsize=7)
+    panel_letters(axes[0])
+    fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="outside upper center", ncol=len(PERSONA_CHAIN))
     c.save(fig, f"all_models_{timeline}_ei_time")
 
 

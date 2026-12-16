@@ -43,7 +43,7 @@ Every prompt is in `gss/prompts.py`, verbatim.
 - `analysis/ablation.py`: Figs. 2–5 and Appendix Figs. 1–3.
 - `analysis/soccer.py`: Fig. 6.
 - `analysis/dynamics.py`: actions, follows, E-I index and follow decisions over time, with a table of timescales; what agents said in the interview about following each party against what they did in the simulation; and the E-I index over time of all models in one figure.
-- `analysis/ablation.py` also draws the network metrics of all models in one figure, what agents of all models said in the interview about following each party against what they did, and the bio-exposure comparison of [experiments/bio_exposure.sh](experiments/bio_exposure.sh).
+- `analysis/ablation.py` also draws all models in one figure each: questionnaire gaps, network metrics, cross-party follows, what agents of all models said in the interview about following each party against what they did, and the bio-exposure comparison of [experiments/bio_exposure.sh](experiments/bio_exposure.sh).
 - Settings: 500 agents, 5,000 steps, 10 seeds. gpt-5.4-mini runs with 200 agents and 2,000 steps.
 
 **Label obfuscation** ([experiments/obfuscation.sh](experiments/obfuscation.sh))

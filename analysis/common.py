@@ -25,6 +25,19 @@ plt.rcParams.update({
     "grid.color": "#333333", "grid.alpha": 0.15, "savefig.dpi": 300, "savefig.bbox": "tight",
     "pdf.fonttype": 42, "ps.fonttype": 42,
 })
+# Main-text figures follow Nature's figure guide: 183 mm wide, 5-7 pt Arial, thin strokes.
+# Use as a decorator: @plt.rc_context(c.NATURE)
+NATURE = {
+    "font.size": 7, "axes.titlesize": 7, "axes.labelsize": 7, "xtick.labelsize": 6, "ytick.labelsize": 6,
+    "legend.fontsize": 6.5, "axes.linewidth": 0.5, "axes.edgecolor": "#222222", "text.color": "#222222",
+    "axes.labelcolor": "#222222", "xtick.color": "#222222", "ytick.color": "#222222",
+    "xtick.major.width": 0.5, "ytick.major.width": 0.5, "xtick.major.size": 2.5, "ytick.major.size": 2.5,
+    "xtick.major.pad": 2, "ytick.major.pad": 2, "axes.titlepad": 4, "axes.labelpad": 3,
+    "lines.linewidth": 1.0, "lines.markersize": 3.5, "errorbar.capsize": 0, "axes.grid": False,
+    "legend.frameon": False, "legend.handlelength": 1.6, "legend.columnspacing": 1.4,
+    "savefig.dpi": 600, "savefig.pad_inches": 0.02,
+}
+WIDTH = 183 / 25.4  # Nature double column, inches
 
 
 # --- wandb -----------------------------------------------------------------
@@ -234,9 +247,11 @@ def yes_share(answers: pd.Series) -> float:
 
 
 def thermometer(df: pd.DataFrame, role: str) -> float:
-    """Mean rating among respondents who recognized the target."""
+    """Mean rating among respondents who recognized the target. Ratings outside 0-100
+    (a few models sometimes answer e.g. 3543) are invalid answers and dropped."""
     recognized = df[f"{role}_therm_recognized"].astype(str) == "True"
-    return pd.to_numeric(df.loc[recognized, f"{role}_therm_rating"], errors="coerce").mean()
+    ratings = pd.to_numeric(df.loc[recognized, f"{role}_therm_rating"], errors="coerce")
+    return ratings[ratings.between(0, 100)].mean()
 
 
 THERMOMETER_ROLES = {"Democrat": ("democrats", "biden"), "Republican": ("republicans", "trump")}
